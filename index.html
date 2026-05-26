@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="BonkDivers - A high-octane 3D action roguelite survivors-like game built with WebGPU. Call down orbital strategems, slide past enemy swarms, and survive to extraction!" />
+    <title>BonkDivers | WebGPU Roguelite Tactical Survival Shooter</title>
+    <!-- Google Fonts for premium typography -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Outfit:wght@300;400;600;700&display=swap" rel="stylesheet">
+  </head>
+  <body>
+    <!-- Full-screen WebGPU canvas -->
+    <canvas id="gpu-canvas"></canvas>
+
+    <!-- Glassmorphism HUD and UI Overlay -->
+    <div id="hud-overlay">
+      <!-- Title Heading (Hidden but present for SEO) -->
+      <h1 class="seo-title">BonkDivers WebGPU Survival Game</h1>
+
+      <!-- Top Center: Timer, Phase, and Objective Status -->
+      <div id="top-bar" class="hud-panel">
+        <div class="hud-stat">
+          <span class="label">MISSION TIME</span>
+          <span id="timer-val" class="value text-neon-blue">00:00</span>
+        </div>
+        <div class="divider"></div>
+        <div class="hud-stat">
+          <span class="label">EST. REINFORCEMENTS</span>
+          <span id="tickets-val" class="value text-neon-red">20</span>
+        </div>
+        <div class="divider"></div>
+        <div class="hud-stat">
+          <span class="label">STATUS</span>
+          <span id="status-val" class="value text-neon-yellow">ORBIT DEPLOY</span>
+        </div>
+      </div>
+
+      <!-- Center Left: Helldivers-style Strategem Combo Menu -->
+      <div id="strategem-overlay" class="hud-panel glass-panel hidden">
+        <div class="panel-header">SUPPORT STRATEGEMS</div>
+        <div class="panel-subtitle">Hold <span class="kbd">Ctrl</span> or <span class="kbd">Q</span> + direction keys</div>
+        
+        <!-- Live input code display -->
+        <div id="strategem-active-combo" class="combo-sequence">
+          <!-- Populated dynamically: e.g. arrow icons or letters -->
+        </div>
+        
+        <div id="strategem-list">
+          <!-- Populated dynamically via JS:
+          <div class="strategem-item">
+            <span class="name">Orbital Strike</span>
+            <span class="combo">↑↓→←</span>
+          </div>
+          -->
+        </div>
+      </div>
+
+      <!-- Bottom Left: Health, XP, level -->
+      <div id="bottom-left-bar" class="hud-panel">
+        <div class="level-badge" id="level-val">LVL 1</div>
+        <div class="bars-container">
+          <div class="bar-wrapper">
+            <span class="bar-label">HP</span>
+            <div class="bar bg-red-dim">
+              <div id="hp-fill" class="bar-fill bg-neon-red" style="width: 100%;"></div>
+            </div>
+          </div>
+          <div class="bar-wrapper">
+            <span class="bar-label">XP</span>
+            <div class="bar bg-blue-dim">
+              <div id="xp-fill" class="bar-fill bg-neon-blue" style="width: 0%;"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Right: Weapon, Ammo, and Abilities -->
+      <div id="bottom-right-bar" class="hud-panel">
+        <div class="weapon-info">
+          <span id="weapon-name" class="weapon-label">AUTO-RIFLE</span>
+          <span id="ammo-val" class="ammo-counter text-neon-blue">30 / 150</span>
+        </div>
+        <div class="abilities-container">
+          <div id="ability-slide" class="ability-icon">
+            <span class="key-hint">Shift</span>
+            <span class="name">SLIDE</span>
+          </div>
+          <div id="ability-jump" class="ability-icon">
+            <span class="key-hint">Space</span>
+            <span class="name">JUMP</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Center Screens: Phase popups -->
+      <!-- Deployment / Start Menu -->
+      <div id="menu-boot" class="full-screen-popup glass-panel">
+        <div class="title-logo text-neon-yellow">BONKDIVERS</div>
+        <div class="tagline">MEGABONK MEETS HELLDIVERS 2</div>
+        <div class="desc-box">
+          Fight alien bugs. Slide and dash to dodge swarms. Call down Orbital Strikes, Tesla Coils, Support Turrets, and pilotable Mech Suits by typing Strategem Codes while under attack. Survive to 3:00 and board the extraction pod to win.
+        </div>
+        <button id="btn-deploy" class="btn btn-neon-yellow">DEPLOY HELOPOD (ENTER)</button>
+        <div class="controls-guide">
+          Controls: <span class="kbd">W</span><span class="kbd">A</span><span class="kbd">S</span><span class="kbd">D</span> Move | <span class="kbd">Shift</span> Slide/Dash | <span class="kbd">Space</span> Jump | <span class="kbd">Mouse</span> Aim<br>
+          Strategems: Hold <span class="kbd">Q</span> or <span class="kbd">Ctrl</span> + Arrow Keys / WASD
+        </div>
+      </div>
+
+      <!-- Level Up Card Selection -->
+      <div id="menu-upgrade" class="full-screen-popup hidden">
+        <div class="popup-title text-neon-blue">SELECT REINFORCEMENT UPGRADE</div>
+        <div id="upgrade-cards" class="cards-row">
+          <!-- Populated dynamically via JS:
+          <button class="upgrade-card glass-panel">
+            <div class="card-title">Heavy Barrel</div>
+            <div class="card-desc">+25% weapon damage</div>
+          </button>
+          -->
+        </div>
+      </div>
+
+      <!-- Died Screen -->
+      <div id="menu-died" class="full-screen-popup glass-panel hidden">
+        <div class="title-logo text-neon-red">KILLED IN ACTION</div>
+        <div class="tagline">YOUR SACRIFICE SECURED NOTHING</div>
+        <div id="died-stats" class="stats-box">
+          Bugs Purged: 0 | Time Survived: 00:00
+        </div>
+        <button id="btn-redeploy" class="btn btn-neon-red">DEPLOY NEXT HELLDIVER (ENTER)</button>
+      </div>
+
+      <!-- Victory Screen -->
+      <div id="menu-victory" class="full-screen-popup glass-panel hidden">
+        <div class="title-logo text-neon-green">MISSION ACCOMPLISHED</div>
+        <div class="tagline">DEMOCRACY PREVAILS!</div>
+        <div id="victory-stats" class="stats-box">
+          Bugs Purged: 0 | Time Survived: 03:00 | Strategems Used: 0
+        </div>
+        <button id="btn-restart" class="btn btn-neon-green">DEPLOY AGAIN (ENTER)</button>
+      </div>
+
+      <!-- Paused screen -->
+      <div id="menu-paused" class="paused-panel hidden">
+        <div class="paused-title text-neon-yellow">TACTICAL PAUSE</div>
+        <div>Press <span class="kbd">ESC</span> or <span class="kbd">P</span> to Resume</div>
+      </div>
+
+      <!-- Critical Warnings (Friendly Fire, Low HP, Strategem Incoming) -->
+      <div id="warning-banner" class="hud-warning hidden">
+        WARNING: ORBITAL SHOCKWAVE INCOMING
+      </div>
+    </div>
+
+    <!-- WebGPU compatibility fallback message -->
+    <div id="webgpu-fallback" class="fallback-panel hidden">
+      <div class="fallback-card">
+        <h2>WebGPU Not Supported</h2>
+        <p>This high-performance 3D game requires WebGPU. Please ensure you are running a modern browser with WebGPU enabled (Chrome 113+, Edge 113+, Safari 18+, or Firefox Nightly).</p>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
