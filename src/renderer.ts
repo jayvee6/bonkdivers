@@ -426,6 +426,21 @@ const WGSL_SHADERS = `
   }
 
   @fragment
+  // Tone‑mapping fragment (ACES)
+  fn fs_tonemap(in: FullscreenVSOutput) -> @location(0) vec4<f32> {
+    let uv = in.uv;
+    let hdr = textureSample(sceneTexture, postSampler, uv).rgb;
+    // ACES tone‑mapping curve (same constants as later composite)
+    let a = 2.51;
+    let b = 0.03;
+    let c = 2.43;
+    let d = 0.59;
+    let e = 0.14;
+    var mapped = clamp((hdr * (a * hdr + b)) / (hdr * (c * hdr + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
+    mapped = pow(mapped, vec3<f32>(1.0 / 2.2));
+    return vec4<f32>(mapped, 1.0);
+  }
+
   fn fs_composite(in: FullscreenVSOutput) -> @location(0) vec4<f32> {
     let uv = in.uv;
     
@@ -936,10 +951,36 @@ export class Renderer {
     });
     
     // Composite Pipeline
+    // Tone‑mapping pipeline (ACES)
+    this.toneMapPipeline = this.device.createRenderPipeline({
+      label: "Tone Mapping Pipeline",
+      layout: "auto",
+      vertex: {
+        module: shaderModule,
+        entryPoint: "vs_fullscreen"
+      },
+      fragment: {
+        module: shaderModule,
+        entryPoint: "fs_tonemap",
+        targets: [{ format: "rgba8unorm" }]
+      },
+      primitive: { topology: "triangle-list", cullMode: "none" }
+    });
+
     this.compositePipeline = this.device.createRenderPipeline({
       label: "Final Composite Pipeline",
       layout: "auto",
       vertex: {
+        module: shaderModule,
+        entryPoint: "vs_fullscreen"
+      },
+      fragment: {
+        module: shaderModule,
+        entryPoint: "fs_composite",
+        targets: [{ format: this.format }]
+      },
+      primitive: { topology: "triangle-list", cullMode: "none" }
+    });
         module: shaderModule,
         entryPoint: "vs_fullscreen"
       },
@@ -963,12 +1004,30 @@ export class Renderer {
     }
     
     // Scene HDR target
+    // HDR scene texture (high precision)
     this.sceneColorTexture = this.device.createTexture({
       size: [this.width, this.height],
       format: "rgba16float",
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
     });
     this.sceneColorView = this.sceneColorTexture.createView();
+
+    // MSAA temporary texture (4×)
+    this.msaaColorTexture = this.device.createTexture({
+      size: [this.width, this.height],
+      sampleCount: 4,
+      format: "rgba16float",
+      usage: GPUTextureUsage.RENDER_ATTACHMENT
+    });
+    this.msaaColorView = this.msaaColorTexture.createView();
+
+    // LDR tone‑mapped texture (8‑bit unorm)
+    this.toneMappedTexture = this.device.createTexture({
+      size: [this.width, this.height],
+      format: "rgba8unorm",
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
+    });
+    this.toneMappedView = this.toneMappedTexture.createView();
     
     // Primary Depth target
     this.depthTexture = this.device.createTexture({
@@ -1022,6 +1081,15 @@ export class Renderer {
         { binding: 2, resource: this.shadowSampler }
       ]
     });
+
+    // Bind group for Tone‑Mapping (scene HDR texture)
+    this.toneMapBindGroup = this.device.createBindGroup({
+      layout: this.toneMapPipeline.getBindGroupLayout(1),
+      entries: [
+        { binding: 0, resource: this.sceneColorView },
+        { binding: 1, resource: this.linearSampler }
+      ]
+    });
     
     // 2. Bright Extract Bind Group
     this.brightBindGroup = this.device.createBindGroup({
@@ -1051,10 +1119,11 @@ export class Renderer {
     });
     
     // 5. Composite Bind Group
+    // Composite bind group will be recreated after tone‑mapping pass
     this.compositeBindGroup = this.device.createBindGroup({
       layout: this.compositePipeline.getBindGroupLayout(1),
       entries: [
-        { binding: 0, resource: this.sceneColorView },
+        { binding: 0, resource: this.sceneColorView }, // placeholder, will be replaced at render time
         { binding: 1, resource: this.linearSampler },
         { binding: 2, resource: this.bloomBlurView2 }
       ]
@@ -1170,20 +1239,22 @@ export class Renderer {
     shadowPass.end();
     
     // PASS 2: Main scene pass (renders to HDR color texture)
-    const scenePass = encoder.beginRenderPass({
-      colorAttachments: [{
-        view: this.sceneColorView,
-        clearValue: { r: 0.05, g: 0.06, b: 0.08, a: 0.0 },
-        loadOp: "clear",
-        storeOp: "store"
-      }],
-      depthStencilAttachment: {
-        view: this.depthView,
-        depthClearValue: 1.0,
-        depthLoadOp: "clear",
-        depthStoreOp: "store"
-      }
-    });
+    // PASS 2: Main scene pass (renders to HDR color texture with MSAA, resolves to sceneColorTexture)
+const scenePass = encoder.beginRenderPass({
+  colorAttachments: [{
+    view: this.msaaColorView,
+    resolveTarget: this.sceneColorView,
+    clearValue: { r: 0.05, g: 0.06, b: 0.08, a: 0.0 },
+    loadOp: "clear",
+    storeOp: "store"
+  }],
+  depthStencilAttachment: {
+    view: this.depthView,
+    depthClearValue: 1.0,
+    depthLoadOp: "clear",
+    depthStoreOp: "store"
+  }
+});
     
     scenePass.setPipeline(this.scenePipeline);
     scenePass.setBindGroup(0, this.mainBindGroup0);
@@ -1195,7 +1266,7 @@ export class Renderer {
     this.drawSprites(scenePass, game.sprites, true);
     scenePass.end();
     
-    // PASS 3: Bright Extract
+    // PASS 3: Bright Extract (runs on HDR scene)
     const brightPass = encoder.beginRenderPass({
       colorAttachments: [{
         view: this.bloomBrightView,
@@ -1245,7 +1316,32 @@ export class Renderer {
     blurVPass.draw(3);
     blurVPass.end();
     
-    // PASS 6: Composite (to Swapchain Canvas)
+    // PASS 4: Tone‑mapping (HDR -> LDR)
+    const toneMapPass = encoder.beginRenderPass({
+      colorAttachments: [{
+        view: this.toneMappedView,
+        clearValue: { r: 0, g: 0, b: 0, a: 1.0 },
+        loadOp: "clear",
+        storeOp: "store"
+      }]
+    });
+    toneMapPass.setPipeline(this.toneMapPipeline);
+    toneMapPass.setBindGroup(0, this.compositeBindGroup0); // uniforms (unused)
+    toneMapPass.setBindGroup(1, this.toneMapBindGroup);
+    toneMapPass.draw(3);
+    toneMapPass.end();
+
+    // Recreate composite bind group to use tone‑mapped texture
+    this.compositeBindGroup = this.device.createBindGroup({
+      layout: this.compositePipeline.getBindGroupLayout(1),
+      entries: [
+        { binding: 0, resource: this.toneMappedView },
+        { binding: 1, resource: this.linearSampler },
+        { binding: 2, resource: this.bloomBlurView2 }
+      ]
+    });
+
+    // PASS 5: Composite (to Swapchain Canvas)
     const compPass = encoder.beginRenderPass({
       colorAttachments: [{
         view: this.context.getCurrentTexture().createView(),
